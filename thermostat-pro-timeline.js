@@ -5741,26 +5741,30 @@ class ThermostatTimelineCard extends HTMLElement {
     } catch {}
   }
 
-  _apiSupported(){ try { return !!(this._hass?.callApi) || !!(this._hass?.auth?.data?.access_token); } catch { return false; } }
+  _apiSupported(){ try { return !!(this._hass?.callApi || this._hass?.fetchWithAuth); } catch { return false; } }
   async _apiGet(path){
-    const url = path.startsWith('/') ? path : `/api/${path}`;
+    const raw = String(path || '').trim();
+    if (!raw || raw.startsWith('//') || /^[a-z][a-z0-9+.-]*:/i.test(raw)) return null;
+    const cleanPath = raw.replace(/^\/+/, '').replace(/^api\/+/, '');
+    if (!cleanPath) return null;
     // 1) Prefer Home Assistant's callApi when available
     if (this._hass?.callApi) {
       try {
-        return await this._hass.callApi('GET', path);
+        return await this._hass.callApi('GET', cleanPath);
       } catch (e) {}
     }
-    // 2) Fallback: direct fetch with bearer token (mobile/webview safety)
-    try {
-      const token = this._hass?.auth?.data?.access_token;
-      const resp = await fetch(url, {
-        method: 'GET',
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-        credentials: 'same-origin'
-      });
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      return await resp.json();
-    } catch (e2) { return null; }
+    // 2) Fallback: Home Assistant's built-in fetchWithAuth (mobile/webview safety, no manual token access)
+    if (this._hass?.fetchWithAuth) {
+      try {
+        const resp = await this._hass.fetchWithAuth(`/api/${cleanPath}`, {
+          method: 'GET',
+          credentials: 'same-origin'
+        });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        return await resp.json();
+      } catch (e2) {}
+    }
+    return null;
   }
   async _apiFetchState(){
     try {
