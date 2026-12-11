@@ -304,3 +304,59 @@ for (const plan of ['holiday', 'profile']) {
     });
   }
 }
+
+test('_apiSupported and _apiGet do not read raw auth access_token', async () => {
+  const c = card();
+  c._hass = { auth: { data: { access_token: 'secret-token' } } };
+  assert.equal(c._apiSupported(), false);
+  assert.equal(await c._apiGet('thermostat_timeline/version'), null);
+});
+
+test('_apiGet prefers hass.callApi with normalized API path', async () => {
+  const c = card();
+  const calls = [];
+  c._hass = {
+    callApi: async (method, path) => { calls.push([method, path]); return { version: 3 }; },
+    fetchWithAuth: async () => { throw new Error('should not fall back'); },
+  };
+  assert.equal(c._apiSupported(), true);
+  assert.deepEqual(await c._apiGet('/api/thermostat_timeline/version'), { version: 3 });
+  assert.deepEqual(calls, [['GET', 'thermostat_timeline/version']]);
+  assert.equal(await c._apiGet('///'), null);
+});
+
+test('_apiGet falls back to hass.fetchWithAuth on same-origin /api/ path', async () => {
+  const c = card();
+  const calls = [];
+  c._hass = {
+    callApi: async () => { throw new Error('callApi unavailable'); },
+    fetchWithAuth: async (url, opts) => {
+      calls.push([url, opts.method, opts.credentials]);
+      return { ok: true, json: async () => ({ ok: true }) };
+    },
+  };
+  assert.equal(c._apiSupported(), true);
+  assert.deepEqual(await c._apiGet('thermostat_timeline/state'), { ok: true });
+  assert.deepEqual(calls, [['/api/thermostat_timeline/state', 'GET', 'same-origin']]);
+});
+
+test('_apiGet rejects external and protocol-relative URLs without making requests', async () => {
+  const c = card();
+  const calls = [];
+  c._hass = {
+    callApi: async (...args) => calls.push(['callApi', ...args]),
+    fetchWithAuth: async (...args) => calls.push(['fetchWithAuth', ...args]),
+  };
+  assert.equal(await c._apiGet('//evil.example/steal'), null);
+  assert.equal(await c._apiGet('https://evil.example/steal'), null);
+  assert.deepEqual(calls, []);
+});
+
+test('_apiGet returns null when fetchWithAuth returns a non-OK response', async () => {
+  const c = card();
+  c._hass = {
+    fetchWithAuth: async () => ({ ok: false, status: 500, json: async () => ({}) }),
+  };
+  assert.equal(c._apiSupported(), true);
+  assert.equal(await c._apiGet('thermostat_timeline/state'), null);
+});
