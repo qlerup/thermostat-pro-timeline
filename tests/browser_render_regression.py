@@ -1,4 +1,5 @@
 """Run with Playwright + Chromium; exercise real card DOM under HA state updates."""
+import os
 import threading
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -15,8 +16,8 @@ server = ThreadingHTTPServer(('127.0.0.1', 0), partial(Quiet, directory=str(ROOT
 threading.Thread(target=server.serve_forever, daemon=True).start()
 try:
     with sync_playwright() as p:
-        browser = p.chromium.launch()
-        page = browser.new_page()
+        browser = p.chromium.launch(channel=os.environ.get("PLAYWRIGHT_CHANNEL"))
+        page = browser.new_page(viewport={'width':1800,'height':1400})
         errors = []
         page.on('pageerror', lambda error: errors.append(str(error)))
         page.goto(f'http://127.0.0.1:{server.server_port}')
@@ -58,6 +59,38 @@ try:
         assert page.evaluate('window.editCount') == 2
         assert not errors, errors
         print('PASS: block DOM, double-click and double-tap survive unrelated HA updates')
+        page.evaluate('''() => {
+          Object.assign(card._config,{weekdays_enabled:true,weekdays_view:'one_room_all_days',weekdays_mode:'all_7'});
+          const row=card._schedules['climate.room'];
+          row.weekly={mode:'all_7',days:{mon:[{id:'m',temp:24,startMin:0,endMin:1440}],fri:[{id:'f',temp:18,startMin:0,endMin:1440}]}};
+          delete row.weekly_modes;
+          card._saveStore=async()=>window.payload=card._makeStoragePayload();
+          card._render();
+        }''')
+        page.set_default_timeout(10000)
+        page.locator('.toolbar').filter(has_text='Copy plan').first.locator('.tools-toggle').click()
+        page.get_by_text('Copy plan',exact=True).first.click()
+        page.locator('.toolbar').filter(has_text='Paste plan').nth(3).locator('.tools-toggle').click()
+        page.get_by_text('Paste plan',exact=True).nth(3).click()
+        assert page.evaluate('''() => {
+          const w=payload.weekdays['climate.room'];
+          return w.weekly.days.fri[0].temp===24 && w.weekly.days.fri[0].id===w.weekly_modes.all_7.days.fri[0].id;
+        }''')
+        print('PASS: Chrome Monday to Friday copy/paste including save payload')
+        page.evaluate('''() => {
+          const r=card._schedules['climate.room'];
+          card._config.profiles_enabled=true;
+          r.profiles={Away:{blocks:[]}};
+          r.activeProfile=card._globalProfile='Away';
+          card._apiSupported=()=>true;
+          card._apiFetchVersion=async()=>{window.pollCount=(window.pollCount||0)+1;return {version:1};};
+          card._lastVersion=card._lastSettingsVersion=card._lastColorsVersion=card._lastWeekdayVersion=card._lastProfileVersion=1;
+          Object.getPrototypeOf(card)._startStoreWatchTimer.call(card);
+        }''')
+        page.wait_for_function('window.pollCount>=1',timeout=14000)
+        assert page.evaluate("card._makeStoragePayload().settings.global_profile")=='Away'
+        assert not errors,errors
+        print('PASS: active profile after real polling interval')
         browser.close()
 finally:
     server.shutdown()

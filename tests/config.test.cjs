@@ -378,3 +378,61 @@ test('standalone card wins registration only with a visible version warning',()=
   load();
   assert.equal(warnings.length,1);
 });
+
+test('paste updates both saved plans and keeps the same block IDs for editing',()=>{
+  for (const [mode,group,targets] of [
+    ['all_7','fri',['fri']],
+    ['weekday_weekend','weekdays',['mon','tue','wed','thu','fri']],
+    ['weekday_weekend','weekend',['sat','sun']],
+    ['weekday_sat_sun','weekdays',['mon','tue','wed','thu','fri']],
+    ['weekday_sat_sun','sat',['sat']],
+    ['weekday_sat_sun','sun',['sun']]
+  ]) {
+    const c=card();
+    c._config.weekdays_enabled=true;
+    const row=c._schedules['climate.room']={weekly:{mode,days:{}}};
+    const source=[{id:'original',startMin:0,endMin:1440,temp:24}];
+    c._pasteDayPlan(row,mode,group,source);
+    const saved=c._makeStoragePayload().weekdays['climate.room'];
+    for (const day of c._weekdayNames()) {
+      const blocks=saved.weekly.days[day];
+      assert.deepEqual(blocks,saved.weekly_modes[mode].days[day]);
+      assert.equal(blocks.length,targets.includes(day)?1:0);
+      if (blocks.length) {
+        assert.equal(blocks[0].temp,24);
+        assert.notEqual(blocks[0].id,'original');
+        assert.equal(c._getBlocksForDay(row,day)[0].id,blocks[0].id);
+      }
+    }
+    assert.equal(source[0].id,'original');
+  }
+});
+
+test('version polling preserves profiles until a real store refresh',async()=>{
+  const c=card();
+  c._config.profiles_enabled=true;
+  c._config.storage_enabled=true;
+  c._globalProfile='Away';
+  const room=c._schedules['climate.room']={profiles:{Away:{}},activeProfile:'Away'};
+  c._apiSupported=()=>true;
+  let version=1, loads=0, tick;
+  c._apiFetchVersion=async()=>({version});
+  c._lastVersion=c._lastSettingsVersion=c._lastColorsVersion=c._lastWeekdayVersion=c._lastProfileVersion=1;
+  c._loadStore=async()=>{loads++; c._globalProfile=room.activeProfile=null;};
+  c._render=c._ensureSchedules=c._scheduleNextApply=()=>{};
+  const original=context.setInterval;
+  context.setInterval=fn=>{tick=fn;return 1;};
+  try { c._startStoreWatchTimer(); } finally { context.setInterval=original; }
+  for(let i=0;i<2;i++){
+    tick();
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(room.activeProfile,'Away');
+    assert.equal(c._makeStoragePayload().settings.global_profile,'Away');
+  }
+  assert.equal(loads,0);
+  version++;
+  tick();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(loads,1);
+  assert.equal(c._globalProfile,null);
+});

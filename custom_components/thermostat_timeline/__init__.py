@@ -1421,6 +1421,7 @@ class AutoApplyManager:
         self._unsub_pause_sensor = None
         self._pause_snapshot = None
         self._paused_by_room_control = set()
+        self._disabled_schedule_rooms: set[str] = set()
         self._unsub_workdays = None
         self._stable_occupancy = {}
         self._workday_entities = ()
@@ -1441,6 +1442,7 @@ class AutoApplyManager:
     async def async_start(self):
     # Apply once on startup and schedule next if enabled
         self._refresh_pause_state()
+        self._refresh_schedule_switches()
         await self._maybe_apply_now(force=True)
         await self._maybe_control_boiler(force=True)
         await self._schedule_next()
@@ -1472,8 +1474,20 @@ class AutoApplyManager:
         await self._watch_season()
         self._reset_target_recovery_watch()
 
+    def _refresh_schedule_switches(self) -> set[str]:
+        """Return rooms whose schedule was switched back on since the last save."""
+        schedules, settings = self._get_data()
+        switches = settings.get("apply_enabled") or {}
+        if not isinstance(switches, dict):
+            return set()
+        disabled = {room for room, enabled in switches.items() if not enabled}
+        resumed = (self._disabled_schedule_rooms - disabled).intersection(schedules)
+        self._disabled_schedule_rooms = disabled
+        return resumed
+
     async def _on_store_changed(self):
-        released = self._refresh_pause_state()
+        # Reconcile only the rooms that resumed, preserving other manual overrides.
+        released = self._refresh_pause_state() | self._refresh_schedule_switches()
         for room in released:
             await self._apply_room_now(room)
         # Respect apply_on_edit toggle: only apply immediately on store changes when enabled

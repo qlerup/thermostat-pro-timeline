@@ -4578,7 +4578,7 @@ function ttLocalize(key, langOrHass) {
 // Simple runtime version to help with cache-busting diagnostics in HA.
 // Update this when shipping changes so the version appears in the
 // "Custom cards" panel and in logs.
-const TT_CARD_VERSION = "3.5.3";
+const TT_CARD_VERSION = "3.5.4";
 
 class ThermostatTimelineCard extends HTMLElement {
   static get version() { return TT_CARD_VERSION; }
@@ -7787,6 +7787,22 @@ class ThermostatTimelineCard extends HTMLElement {
   }
 
   // --- Weekday helpers ---
+  _groupDaysForMode(mode, key){
+    if (key === 'weekdays' && (mode === 'weekday_weekend' || mode === 'weekday_sat_sun')) {
+      return this._weekdayNames().slice(0, 5);
+    }
+    if (key === 'weekend' && mode === 'weekday_weekend') return ['sat', 'sun'];
+    return [this._effectiveDayKey(key)];
+  }
+  _pasteDayPlan(row, mode, group, source){
+    this._ensureWeeklyStruct(row);
+    const blocks = source.map(block => ({...block, id: Math.random().toString(36).slice(2, 9)}));
+    // Both views must use matching IDs for the edit dialog. Keep their arrays independent.
+    for (const day of this._groupDaysForMode(mode, group)) {
+      row.weekly_modes[mode].days[day] = JSON.parse(JSON.stringify(blocks));
+      row.weekly.days[day] = JSON.parse(JSON.stringify(blocks));
+    }
+  }
   _weekdayNames(){ return ['mon','tue','wed','thu','fri','sat','sun']; }
 
   _hasAnyMainBlocks(){
@@ -10491,24 +10507,8 @@ class ThermostatTimelineCard extends HTMLElement {
               verCol = Number(ver.colors_version || verSet || verSched || 0);
               verWeek = Number(ver.weekday_version || verCol || verSet || verSched || 0);
               verProf = Number(ver.profile_version || verWeek || verCol || verSet || verSched || 0);
-              // Check for global profile changes from API data
-              const s = ver.settings || {};
-              const newGP = (typeof s.global_profile === 'string' && s.global_profile) ? String(s.global_profile) : null;
-              const newPE = typeof s.profiles_enabled === 'boolean' ? !!s.profiles_enabled : this._config?.profiles_enabled;
-              let changed = false;
-              if (newGP !== this._globalProfile) { this._globalProfile = newGP; changed = true; }
-              if (newPE !== this._config.profiles_enabled) { this._config.profiles_enabled = newPE; changed = true; }
-              if (changed) {
-                try {
-                  for (const id of (this._config?.entities||[])){
-                    const r = this._schedules[id]; if (!r) continue; this._ensureProfilesStruct(r);
-                    if (!this._globalProfile) { r.activeProfile = null; continue; }
-                    r.activeProfile = (r.profiles && r.profiles[this._globalProfile]) ? this._globalProfile : null;
-                  }
-                } catch {}
-                if (!this._inlineEditing && !this._editing) this._render();
-                this._scheduleNextApply();
-              }
+              // This endpoint returns counters only. _loadStore reads the actual
+              // profile settings when one of the counters changes.
               haveVersions = true;
             }
           }
@@ -11206,26 +11206,7 @@ class ThermostatTimelineCard extends HTMLElement {
 
               if (this._copyFrom && this._copyPayload) {
                 try {
-                  const src = this._copyPayload;
-                  this._ensureWeeklyStruct(row);
-                  // Generate new IDs for copied blocks and paste them
-                  const pastedBlocks = src.map(b=>({
-                    ...b,
-                    id: Math.random().toString(36).slice(2,9)
-                  }));
-
-                  // Paste to the same location where blocks come from
-                  // Check if blocks come from weekly_modes (first priority in getBlocks)
-                  const srcModes = row.weekly_modes?.[mode]?.days || {};
-                  if (srcModes?.[dayKey]) {
-                    // Blocks are in weekly_modes, paste there
-                    if (!row.weekly_modes[mode]) row.weekly_modes[mode] = { days: {} };
-                    row.weekly_modes[mode].days[dayKey] = pastedBlocks;
-                  } else {
-                    // Blocks are in weekly or new, paste to weekly
-                    row.weekly.days[dayKey] = pastedBlocks;
-                  }
-
+                  this._pasteDayPlan(row, mode, gk, this._copyPayload);
                   await this._saveStore();
                   this._render();
                 } catch(e){}
@@ -18724,20 +18705,6 @@ class ThermostatTimelineCard extends HTMLElement {
         }
       } catch {}
       // Copy/Paste day logic
-      // Helper to resolve which real days are in a group for current mode
-      const groupDaysForMode = (mode, key)=>{
-        if (mode === 'weekday_weekend') {
-          if (key==='weekdays') return ['mon','tue','wed','thu','fri'];
-          if (key==='weekend') return ['sat','sun'];
-        } else if (mode === 'weekday_sat_sun') {
-          if (key==='weekdays') return ['mon','tue','wed','thu','fri'];
-          if (key==='sat') return ['sat'];
-          if (key==='sun') return ['sun'];
-        } else if (mode === 'all_7') {
-          return [key];
-        }
-        return [this._effectiveDayKey(key)];
-      };
       // Build per-day action buttons (unique DOM per tab)
       const renderActions = () => {
         if (!actionsWrap) return;
@@ -18775,7 +18742,7 @@ class ThermostatTimelineCard extends HTMLElement {
             if (cp.disabled) return;
             const modeNow = this._weeklyDraft.mode || 'weekday_weekend';
             if (!this._weeklyCopyFromGroup) {
-              const gDays = groupDaysForMode(modeNow, key);
+              const gDays = this._groupDaysForMode(modeNow, key);
               const srcDay = (modeNow==='all_7') ? this._effectiveDayKey(key) : gDays[0];
               const arr = (this._weeklyDraft?.days?.[srcDay] || []);
               this._weeklyCopyFromGroup = key;
@@ -18785,7 +18752,7 @@ class ThermostatTimelineCard extends HTMLElement {
             }
             if (this._weeklyCopyFromGroup === key) {
               // Refresh payload from same source, stay in copy mode
-              const gDays = groupDaysForMode(modeNow, key);
+              const gDays = this._groupDaysForMode(modeNow, key);
               const srcDay = (modeNow==='all_7') ? this._effectiveDayKey(key) : gDays[0];
               const arr = (this._weeklyDraft?.days?.[srcDay] || []);
               this._weeklyCopyPayload = JSON.parse(JSON.stringify(arr));
@@ -18794,7 +18761,7 @@ class ThermostatTimelineCard extends HTMLElement {
             // Paste into this key
             try {
               const payload = Array.isArray(this._weeklyCopyPayload) ? this._weeklyCopyPayload.map(x=>({ ...x, id: Math.random().toString(36).slice(2,9) })) : [];
-              const targets = (modeNow==='all_7') ? [this._effectiveDayKey(key)] : groupDaysForMode(modeNow, key);
+              const targets = (modeNow==='all_7') ? [this._effectiveDayKey(key)] : this._groupDaysForMode(modeNow, key);
               const daysClone = { ...(this._weeklyDraft.days || {}) };
               for (const dk of targets){
                 const arr = payload.map(x=>({ ...x }));

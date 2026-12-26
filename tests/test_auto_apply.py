@@ -58,6 +58,38 @@ class AutoApplyTests(unittest.IsolatedAsyncioTestCase):
 class ManualOverrideTests(unittest.IsolatedAsyncioTestCase):
     make = AutoApplyTests.make
 
+    async def test_reenable_reconciles_only_the_resumed_room_once(self):
+        switches = {"climate.room": True, "climate.other": True}
+        mgr = self.make({"auto_apply_enabled": True, "apply_enabled": switches}, state="heat")
+        entity = mgr.hass.states.get("climate.room")
+        other = SimpleNamespace(state="heat", attributes={"temperature": 24})
+        mgr.hass.states.get = {"climate.room": entity, "climate.other": other}.get
+        mgr.hass.data["thermostat_timeline"]["schedules"]["climate.other"] = {}
+        mgr._now_min = lambda: 840
+        mgr._desired_for = lambda *args: 24
+        mgr._maybe_control_boiler = AsyncMock()
+        mgr._schedule_next = AsyncMock()
+        mgr._watch_season = AsyncMock()
+        for method in ("_reset_person_watch", "_reset_boiler_watch", "_reset_boiler_interval",
+                       "_reset_pause_sensor_watch", "_reset_target_recovery_watch", "_watch_workdays"):
+            setattr(mgr, method, lambda: None)
+        entity.attributes["temperature"] = 24
+        await mgr._on_store_changed()
+        switches["climate.room"] = False
+        await mgr._on_store_changed()
+        entity.attributes["temperature"] = 18
+        other.attributes["temperature"] = 19
+        await mgr._on_store_changed()
+        self.call.assert_not_awaited()
+        switches["climate.room"] = True
+        await mgr._on_store_changed()
+        calls = [c.args[2] for c in self.call.await_args_list if c.args[1] == "set_temperature"]
+        self.assertEqual([(c["entity_id"], c["temperature"]) for c in calls], [("climate.room", 24)])
+        self.call.reset_mock()
+        entity.attributes["temperature"] = 20
+        await mgr._on_store_changed()
+        self.call.assert_not_awaited()
+
     async def test_store_refresh_preserves_manual_override_until_desired_temperature_changes(self):
         mgr = self.make({'auto_apply_enabled': True, 'apply_on_edit': True}, state='heat')
         entity = mgr.hass.states.get('climate.room')
