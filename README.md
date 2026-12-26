@@ -4,6 +4,10 @@
 
 Schedule heating and cooling for each room from a 24-hour timeline in Home Assistant. The integration runs saved schedules in the background and the dashboard card lets you edit them.
 
+## Upgrading from the standalone card
+
+The integration includes the dashboard card. Remove the old `lovelace-thermostat-pro-timeline` download and its dashboard resource. Keep the integration and `/local/thermostat-pro-timeline.js`. [Migration steps](https://qlerup.github.io/thermostat-pro-timeline/getting-started/installation.html#upgrading-from-the-standalone-card)
+
 ## [Open the user guide](https://qlerup.github.io/thermostat-pro-timeline/)
 
 [Getting started](https://qlerup.github.io/thermostat-pro-timeline/getting-started/installation.html) | [Feature guides](https://qlerup.github.io/thermostat-pro-timeline/card/features/index.html) | [Integration actions](https://qlerup.github.io/thermostat-pro-timeline/integration/services.html) | [Troubleshooting](https://qlerup.github.io/thermostat-pro-timeline/troubleshooting.html)

@@ -4,11 +4,16 @@ import hashlib
 import logging
 import shutil
 from pathlib import Path
+from urllib.parse import urlsplit
 from uuid import uuid4
 
-from homeassistant.core import HomeAssistant  # type: ignore[reportMissingImports]
-from homeassistant.helpers.storage import Store  # type: ignore[reportMissingImports]
-from homeassistant.helpers.event import async_call_later  # type: ignore[reportMissingImports]
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.event import async_call_later
+from homeassistant.helpers.storage import Store
+
+from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -18,6 +23,34 @@ JS_FILENAME = "thermostat-pro-timeline.js"
 # Where Home Assistant serves files from config/www/ as /local/
 RESOURCE_URL = f"/local/{JS_FILENAME}"
 RESOURCE_TYPE = "module"  # modern custom cards should be loaded as ES modules
+
+
+LEGACY_CARD = "lovelace-thermostat-pro-timeline"
+LEGACY_PATHS = {
+    f"/hacsfiles/{LEGACY_CARD}/{JS_FILENAME}",
+    f"/local/community/{LEGACY_CARD}/{JS_FILENAME}",
+    f"/local/{LEGACY_CARD}/{JS_FILENAME}",
+}
+LEGACY_ISSUE = "standalone_card"
+
+
+def _check_standalone_card(hass: HomeAssistant, resources) -> None:
+    """Warn about a competing card without changing the user's resources."""
+    for item in resources.async_items():
+        try:
+            path = urlsplit(item["url"]).path
+        except (KeyError, TypeError, ValueError):
+            continue
+        if path in LEGACY_PATHS:
+            ir.async_create_issue(
+                hass, DOMAIN, LEGACY_ISSUE,
+                is_fixable=False,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key=LEGACY_ISSUE,
+                learn_more_url="https://qlerup.github.io/thermostat-pro-timeline/getting-started/installation.html#upgrading-from-the-standalone-card",
+            )
+            return
+    ir.async_delete_issue(hass, DOMAIN, LEGACY_ISSUE)
 
 
 def _strip_query(url: str) -> str:
@@ -36,8 +69,8 @@ def _token_from_hash(sha_hex: str) -> str:
         return sha_hex[:12] or "0"
 
 
-def _get_lovelace_resources(hass: HomeAssistant):
-    """Return the Lovelace ResourceStorageCollection when in storage mode, else None."""
+def _get_lovelace_resources(hass: HomeAssistant, *, include_yaml=False):
+    """Return writable resources, or include read-only YAML for conflict checks."""
     try:
         lovelace_data = hass.data.get("lovelace")
         if lovelace_data is None:
@@ -49,8 +82,8 @@ def _get_lovelace_resources(hass: HomeAssistant):
         elif isinstance(lovelace_data, dict):
             resources = lovelace_data.get("resources")
 
-        if resources is None:
-            return None
+        if resources is None or include_yaml:
+            return resources
 
         # YAML mode: store is missing/None.
         if not hasattr(resources, "store") or resources.store is None:
@@ -78,7 +111,7 @@ async def _sha256(hass: HomeAssistant, path: Path) -> str:
     return await hass.async_add_executor_job(_sha256_sync, path)
 
 
-async def ensure_frontend(hass: HomeAssistant) -> None:
+async def ensure_frontend(hass: HomeAssistant, entry: ConfigEntry | None = None) -> None:
     """Best-effort:
 
     1) Copy bundled JS from the integration package to /config/www/
@@ -93,25 +126,40 @@ async def ensure_frontend(hass: HomeAssistant) -> None:
         _LOGGER.debug("ensure_frontend: failed copying JS to /config/www", exc_info=True)
 
     try:
-        await _ensure_lovelace_resource_retry(hass, attempts_left=6)
+        await _ensure_lovelace_resource_retry(hass, attempts_left=6, entry=entry)
     except Exception:
         _LOGGER.debug("ensure_frontend: failed registering Lovelace resource", exc_info=True)
 
 
-async def _ensure_lovelace_resource_retry(hass: HomeAssistant, attempts_left: int) -> None:
+async def _ensure_lovelace_resource_retry(hass: HomeAssistant, attempts_left: int, entry: ConfigEntry | None = None) -> None:
     """Retry resource registration if Lovelace isn't fully ready yet."""
     if attempts_left <= 0:
         return
 
-    resources = _get_lovelace_resources(hass)
+    resources = _get_lovelace_resources(hass, include_yaml=True)
     if resources is None:
         async def retry(_now):
-            await _ensure_lovelace_resource_retry(hass, attempts_left - 1)
+            await _ensure_lovelace_resource_retry(hass, attempts_left - 1, entry)
 
-        async_call_later(hass, 5, retry)
+        cancel = async_call_later(hass, 5, retry)
+        if entry is not None:
+            entry.async_on_unload(cancel)
         return
 
-    await _ensure_lovelace_resource(hass)
+    if not getattr(resources, "loaded", True):
+        await resources.async_load()
+    try:
+        _check_standalone_card(hass, resources)
+        if entry is not None and hasattr(resources, "async_add_listener"):
+            async def changed(*_args):
+                _check_standalone_card(hass, resources)
+
+            entry.async_on_unload(resources.async_add_listener(changed))
+    except Exception:
+        _LOGGER.exception("Could not check for the standalone dashboard card")
+
+    if _get_lovelace_resources(hass) is not None:
+        await _ensure_lovelace_resource(hass)
 
 
 async def _ensure_js_in_www(hass: HomeAssistant) -> None:
@@ -143,9 +191,6 @@ async def _ensure_lovelace_resource(hass: HomeAssistant) -> None:
     # Prefer HA's resource collection API (what the UI uses).
     resources = _get_lovelace_resources(hass)
     if resources is not None:
-        if not getattr(resources, "loaded", True):
-            await resources.async_load()
-
         deployed = Path(hass.config.path("www", JS_FILENAME))
         token = "0"
         if deployed.exists():

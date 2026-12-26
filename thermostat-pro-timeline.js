@@ -20989,8 +20989,16 @@ class ThermostatTimelineCard extends HTMLElement {
 }
 // Avoid hard failures if the resource is loaded multiple times.
 try {
-  if (!customElements.get("thermostat-timeline-card")) {
+  const registeredCard = customElements.get("thermostat-timeline-card");
+  if (!registeredCard) {
     customElements.define("thermostat-timeline-card", ThermostatTimelineCard);
+  } else if (registeredCard.version !== TT_CARD_VERSION) {
+    console.warn(
+      "[Thermostat Pro Timeline] Already registered card version " +
+      (registeredCard.version || "unknown") + " is active. Bundled version " +
+      TT_CARD_VERSION + " could not register. Remove the old lovelace-thermostat-pro-timeline " +
+      "card and its dashboard resource, keep /local/thermostat-pro-timeline.js, then refresh."
+    );
   }
 } catch {}
 

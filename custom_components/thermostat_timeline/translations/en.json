@@ -9,5 +9,11 @@
         "title": "Set up Thermostat Pro Timeline Sync"
       }
     }
+  },
+  "issues": {
+    "standalone_card": {
+      "title": "Remove the old Thermostat Pro Timeline dashboard card",
+      "description": "The standalone card can hide seasonal controls and show a different schedule from the one used for heating. Remove lovelace-thermostat-pro-timeline from HACS and remove its resource from the dashboard resources or Lovelace YAML. Keep the Thermostat Pro Timeline integration and /local/thermostat-pro-timeline.js. Restart Home Assistant after changing YAML, then refresh your browser."
+    }
   }
 }

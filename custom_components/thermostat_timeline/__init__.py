@@ -263,7 +263,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # Ensure Lovelace card JS is available and resource is registered (best-effort)
     try:
         from .frontend import ensure_frontend
-        await ensure_frontend(hass)
+        await ensure_frontend(hass, entry)
     except Exception:
         _LOGGER.debug("%s: ensure_frontend failed", DOMAIN, exc_info=True)
 

@@ -360,3 +360,21 @@ test('_apiGet returns null when fetchWithAuth returns a non-OK response', async 
   assert.equal(c._apiSupported(), true);
   assert.equal(await c._apiGet('thermostat_timeline/state'), null);
 });
+
+test('standalone card wins registration only with a visible version warning',()=>{
+  const warnings=[];
+  const oldCard=class { static get version(){return '2026.01.18-boiler-domain';} };
+  const existing=new Map([['thermostat-timeline-card',oldCard]]);
+  const source=fs.readFileSync(require('node:path').join(__dirname,'../thermostat-pro-timeline.js'),'utf8');
+  const load=()=>vm.runInNewContext(source.replaceAll('import.meta.url',"'demo'"),{
+    HTMLElement:class {},window:{},navigator:{language:'en'},console:{...console,warn:m=>warnings.push(m)},
+    customElements:{get:n=>existing.get(n),define:(n,c)=>existing.set(n,c)}
+  });
+  load();
+  assert.equal(existing.get('thermostat-timeline-card'),oldCard);
+  assert.equal(warnings.length,1);
+  assert.ok(warnings[0].includes(oldCard.version) && warnings[0].includes(Card.version));
+  existing.set('thermostat-timeline-card',Card);
+  load();
+  assert.equal(warnings.length,1);
+});
