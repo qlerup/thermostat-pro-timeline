@@ -2,7 +2,7 @@
 
 ## Choose the trigger
 
-For a house-wide setback, open the settings gear and choose the Away tab. Select the people who count as home and enter the temperature to use when everyone is away. Test with one room before adding delays or enabling combinations.
+For a house-wide setback, open the settings gear and choose the Away tab. Set the temperature limit and choose dates, people or both. Test with one room before adding delays or enabling combinations.
 
 For an occupied office, use the Presence sensor tab instead. Pair the office thermostat with its binary occupancy sensor. Choose the occupied target and separate entry and exit delays. A motion sensor measures occupancy, not identity. For a plan specific to one person, use named people and the advanced presence combinations.
 
@@ -13,6 +13,27 @@ In **Settings > Presence sensor**, enable the feature, select the Office occupan
 [![Detected occupancy and a 24-degree thermostat target](../../images/occupancy-result.png)](../../images/occupancy.gif)
 
 [Play walkthrough](../../images/occupancy.gif) | [Full-size GIF](../../images/occupancy.gif)
+
+## Plan an absence by date
+
+Use **Planned absence** for a day out or a trip without sharing anyone's location. It limits the temperature while keeping your timetable intact. If you want a separate timetable with different blocks, use Holidays instead.
+
+1. Open the settings gear, choose **Away from home** and turn on **Enable Away mode**. Keep **Auto apply** on to send changes to your thermostats.
+2. Enter the **Away temperature**, for example 17 °C. Leave **Persons** empty to use dates alone.
+3. Under **Planned absence**, choose **+ Add dates**. For one day, fill in **First day** and leave **Last day** blank. For a trip, fill in both fields. Add another row for each separate trip.
+4. Choose **Save**. To change a trip, edit its dates and save again. To cancel one, choose **Remove** next to it and save.
+
+**Both days count.** A trip from 27 to 30 December starts at midnight on 27 December and ends at midnight as 31 December begins, in Home Assistant's time zone. Saving a trip that includes today activates it immediately. With the integration connected, the dashboard can stay closed.
+
+[![Set a 17 degree limit from 27 to 30 December without selecting anyone](../../images/planned-away-result.png)](../../images/planned-away.gif)
+
+[Play walkthrough](../../images/planned-away.gif) | [Full-size GIF](../../images/planned-away.gif)
+
+In the walkthrough, Office still shows its scheduled 21 °C block. The Home Assistant target below the card drops to **17 °C**. A block set to 15 °C would stay at 15 °C. **Resume schedule** temporarily lifts the limit and **Resume away temperature** restores it.
+
+- Dates apply even if someone is home. They skip the departure delay and can cap a resident combination schedule. After the last day, normal tracking resumes if configured. With no people selected, the current schedule resumes.
+- A room with its own Away temperature uses that limit. Rooms set to **Follow a person** keep following that person. Select **No person linked** to include the room in household dates.
+- Turning off Away mode keeps the saved dates. Dates do not repeat annually.
 
 ## Lower the target when everyone leaves
 
@@ -32,8 +53,9 @@ In **Settings > Away**, select the residents, enable Away, set 17 degrees and sa
 - presence_sensor_delay_units: { climate.living_room: minutes } optional units; supports seconds | minutes.
 - away:
 	- enabled: true/false
-	- target_c: 17 (target when nobody home)
-	- persons: [ person.me, person.partner ]
+	- target_c: 17 (temperature limit during Away)
+	- persons: [ person.me, person.partner ] (optional)
+	- `periods` stores whole days, for example `[{"start":"2026-12-27","end":"2026-12-30"}]`. Omit `end` for one day.
 	- advanced_enabled: true/false (combinations editor)
 	- combos: object of enabled presence combinations (usually managed in UI)
 	- delay_enabled, delay_value, delay_unit: optional delay before applying Away.

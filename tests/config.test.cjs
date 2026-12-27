@@ -436,3 +436,44 @@ test('version polling preserves profiles until a real store refresh',async()=>{
   assert.equal(loads,1);
   assert.equal(c._globalProfile,null);
 });
+
+test('Away dates cover local calendar days through both DST changes', () => {
+  const c = card();
+  c._hass = {config:{time_zone:'Europe/Copenhagen'}};
+  c._config.away = {enabled:true, periods:[
+    {start:'2026-03-29'}, {start:'2026-10-25'}, {start:'2026-12-27',end:'2026-12-30'},
+    {start:'2026-02-29'}, {start:'2026-11-02',end:'2026-11-01'}, null
+  ]};
+  const intervals = c._awayIntervals();
+  assert.equal(intervals.length, 3);
+  assert.equal(intervals[0][1] - intervals[0][0], 23*3600000);
+  assert.equal(intervals[1][1] - intervals[1][0], 25*3600000);
+  const start = Date.parse('2026-12-26T23:00:00Z');
+  const end = Date.parse('2026-12-30T23:00:00Z');
+  assert.equal(c._plannedAwayEnd(start-1), 0);
+  assert.equal(c._plannedAwayEnd(start), end);
+  assert.equal(c._plannedAwayEnd(end-1), end);
+  assert.equal(c._plannedAwayEnd(end), 0);
+  c._config.away.enabled = false;
+  assert.equal(c._plannedAwayEnd(start), 0);
+});
+
+test('planned absence caps shared rooms, preserves linked people and survives saving', () => {
+  const c = card();
+  const room = 'climate.room';
+  const person = 'person.anna';
+  c._hass = {states:{[person]:{state:'home'}},config:{time_zone:'UTC'}};
+  c._schedules[room] = {blocks:[{startMin:0,endMin:1440,temp:21}]};
+  const today = new Date().toISOString().slice(0,10);
+  c._config.away = {enabled:true,periods:[{start:today}],target_c:17,persons:[],delay_enabled:true,delay_value:60};
+  assert.equal(c._desiredTempFor(room,600),17);
+  c._config.room_persons = {[room]:person};
+  assert.equal(c._desiredTempFor(room,600),21);
+  c._config.room_persons = {};
+  c._config.away.persons = [person];
+  assert.equal(c._desiredTempFor(room,600),17);
+  c._config.away.bypass_end_ms = c._plannedAwayEnd();
+  assert.equal(c._desiredTempFor(room,600),21);
+  c.setConfig({entities:[room]});
+  assert.equal(c._makeStoragePayload().settings.away.periods[0].start,today);
+});

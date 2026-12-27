@@ -21,7 +21,7 @@ from homeassistant.helpers.event import (
     async_call_later,
 ) # type: ignore[reportMissingImports]
 from homeassistant.util import dt as dt_util  # type: ignore[reportMissingImports]
-from datetime import timedelta
+from datetime import datetime, timedelta
 from homeassistant.components.http import HomeAssistantView  # type: ignore[reportMissingImports]
 from homeassistant.const import UnitOfTemperature  # type: ignore[reportMissingImports]
 from typing import Any, Optional
@@ -1809,6 +1809,43 @@ class AutoApplyManager:
                 _LOGGER.warning("Could not change summer HVAC mode for %s: %s", eid, err)
                 return True
 
+    def _away_edges(self, settings):
+        """Whole days in HA time. Advance the calendar date before converting to UTC."""
+        away = settings.get("away") or {}
+        if not isinstance(away, dict):
+            return
+        periods = away.get("periods")
+        if not away.get("enabled") or not isinstance(periods, list):
+            return
+        zone = dt_util.now().tzinfo
+        for period in periods:
+            try:
+                start_day = period["start"]
+                end_day = period.get("end", start_day)
+                first = datetime.fromisoformat(start_day)
+                last = datetime.fromisoformat(end_day)
+                if first.date().isoformat() != start_day or last.date().isoformat() != end_day or last < first:
+                    continue
+                start = first.replace(tzinfo=zone)
+                end = last.replace(tzinfo=zone) + timedelta(days=1)
+                yield dt_util.as_utc(start), dt_util.as_utc(end)
+            except (KeyError, TypeError, ValueError, OverflowError):
+                continue
+
+    def _household_away(self, settings):
+        away = settings.get("away") or {}
+        if not away.get("enabled"):
+            return False
+        now = dt_util.utcnow()
+        end = max((end for start, end in self._away_edges(settings) if start <= now < end), default=None)
+        if end:
+            return away.get("bypass_end_ms") != end.timestamp() * 1000
+        persons = away.get("persons")
+        if away.get("advanced_enabled") or not isinstance(persons, list) or not any(persons):
+            return False
+        return not any((state := self.hass.states.get(p)) and str(state.state).lower() == "home"
+                       for p in persons if p)
+
     def _trip_edges(self, settings):
         if not settings.get("holidays_enabled") or settings.get("holidays_source") != "manual":
             return
@@ -2082,7 +2119,7 @@ class AutoApplyManager:
                     want = float(row.get("defaultTemp", 20))
             else:
                 want = float(row.get("defaultTemp", 20))
-        # Away override (disabled when advanced presence is enabled)
+        # A linked resident takes precedence over household dates and tracking.
         try:
             away_limit = None
             unit = str(settings.get("storage_temp_unit") or "").upper()
@@ -2095,22 +2132,13 @@ class AutoApplyManager:
                 targets = settings.get("away_room_targets_c") or {}
                 want = (float(targets[primary]) * storage_scale + (32 if storage_scale == 1.8 else 0)
                         if primary in targets else float(away.get("target_c", 62.6 if storage_scale == 1.8 else 17)))
-            elif person or bool(away.get("advanced_enabled")):
-                pass  # advanced presence replaces simple away clamp entirely
-            elif away.get("enabled") and isinstance(away.get("persons"), list):
-                anyone_home = False
-                for p in away["persons"]:
-                    st = self.hass.states.get(p)
-                    if st and str(st.state).lower() == "home":
-                        anyone_home = True
-                        break
-                if not anyone_home:
-                    targets = settings.get("away_room_targets_c") or {}
-                    if primary in targets:
-                        away_limit = float(targets[primary]) * storage_scale + (32 if storage_scale == 1.8 else 0)
-                    else:
-                        away_limit = float(away.get("target_c", want))
-                    want = min(want, away_limit)
+            elif not person and self._household_away(settings):
+                targets = settings.get("away_room_targets_c") or {}
+                if primary in targets:
+                    away_limit = float(targets[primary]) * storage_scale + (32 if storage_scale == 1.8 else 0)
+                else:
+                    away_limit = float(away.get("target_c", want))
+                want = min(want, away_limit)
         except Exception:
             pass
         air_rule = (settings.get("air_rooms") or {}).get(primary) or {}
@@ -2533,7 +2561,7 @@ class AutoApplyManager:
         if boundary:
             _, settings = self._get_data()
             now = dt_util.utcnow()
-            for interval in self._trip_edges(settings):
+            for interval in (*self._trip_edges(settings), *self._away_edges(settings)):
                 candidates.extend(("trip", edge, None) for edge in interval if edge > now)
 
         if boundary:

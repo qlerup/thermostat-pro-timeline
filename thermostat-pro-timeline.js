@@ -190,6 +190,13 @@ const TT_I18N = {
   'editor.instance.desc': 'Keep multiple independent schedules/settings under different IDs.',
   'editor.instance.new_id': 'New ID',
 
+  'away.planned': 'Planned absence',
+  'away.planned_hint': 'Choose one day or a range. Both dates count, even if someone is home. No tracking required.',
+  'away.add_dates': 'Add dates',
+  'away.first': 'First day',
+  'away.last': 'Last day (optional)',
+  'away.remove': 'Remove',
+  'away.invalid': 'Choose a valid first day and an optional last day on or after it.',
   'away.follow_person': 'Follow a person',
   'away.follow_desc': 'A linked room follows its own schedule when its person is home and uses its Away temperature elsewhere. This replaces household Away and combination schedules for that room.',
   'away.no_person': 'No person linked',
@@ -328,7 +335,7 @@ const TT_I18N = {
   'backup.import.err_invalid': 'Invalid file: missing data.schedules',
 
   'away.enable': 'Enable Away mode',
-  'away.desc': 'When none of the selected persons are home, thermostats are automatically lowered to the specified temperature.',
+  'away.desc': 'Limit the scheduled temperature on planned dates or when everyone leaves.',
   'away.temp': 'Away temperature',
   'away.persons': 'Persons',
   'away.add_person': 'Add person',
@@ -499,6 +506,13 @@ const TT_I18N = {
   'pause.no_control': 'Ingen pausekontakt',
   'pause.room_control': 'Sæt rummet på pause, mens den valgte kontakt er aktiv',
   'pause.control_status': 'Sat på pause af {control}',
+  'away.planned': 'Planlagt fravær',
+  'away.planned_hint': 'Vælg en dag eller en periode. Begge datoer tæller med, også når nogen er hjemme. Personsporing er valgfri.',
+  'away.add_dates': 'Tilføj datoer',
+  'away.first': 'Første dag',
+  'away.last': 'Sidste dag (valgfri)',
+  'away.remove': 'Fjern',
+  'away.invalid': 'Vælg en gyldig startdato. En eventuel slutdato skal være samme dag eller senere.',
   'away.follow_person': 'Følg en person',
   'away.follow_desc': 'Rummet følger sin egen tidsplan, når personen er hjemme, og bruger sin ude-temperatur, når personen er ude. Personvalget erstatter husstandens ude-regler og kombinationsplaner for dette rum.',
   'away.no_person': 'Ingen person tilknyttet',
@@ -781,7 +795,7 @@ const TT_I18N = {
     'backup.import.err_json': 'Ugyldigt JSON',
     'backup.import.err_invalid': 'Ugyldig fil: mangler data.schedules',
     'away.enable': 'Aktivér væk-tilstand',
-    'away.desc': 'Når ingen af de valgte personer er hjemme, sænkes termostaterne automatisk til den angivne temperatur.',
+    'away.desc': 'Begræns den planlagte temperatur på valgte datoer, eller når alle er ude.',
     'away.temp': 'Væk-temperatur',
     'away.persons': 'Personer',
     'away.add_person': 'Tilføj person',
@@ -4578,7 +4592,7 @@ function ttLocalize(key, langOrHass) {
 // Simple runtime version to help with cache-busting diagnostics in HA.
 // Update this when shipping changes so the version appears in the
 // "Custom cards" panel and in logs.
-const TT_CARD_VERSION = "3.5.4";
+const TT_CARD_VERSION = "3.6.0";
 
 class ThermostatTimelineCard extends HTMLElement {
   static get version() { return TT_CARD_VERSION; }
@@ -5157,9 +5171,11 @@ class ThermostatTimelineCard extends HTMLElement {
   weekdays_selected_room: String(config.weekdays_selected_room || this._config?.weekdays_selected_room || ''),
     profiles_enabled: !!(config.profiles_enabled ?? false),
     away: {
-      enabled: !!(config.away?.enabled ?? false),
-      persons: [...(config.away?.persons || [])].filter(Boolean).map(String),
-      target_c: Number.isFinite(config.away?.target_c) ? Number(config.away.target_c) : 17,
+      enabled: !!(config.away?.enabled ?? this._config?.away?.enabled ?? false),
+      periods: this._awayPeriods(config.away ?? this._config?.away),
+      bypass_end_ms: (config.away ?? this._config?.away)?.bypass_end_ms,
+      persons: [...(config.away?.persons ?? this._config?.away?.persons ?? [])].filter(Boolean).map(String),
+      target_c: Number.isFinite(config.away?.target_c) ? Number(config.away.target_c) : (this._config?.away?.target_c ?? 17),
       advanced_enabled: !!(config.away?.advanced_enabled ?? this._config?.away?.advanced_enabled ?? false),
       combos: { ...(config.away?.combos || this._config?.away?.combos || {}) },
       delay_enabled: !!(config.away?.delay_enabled ?? this._config?.away?.delay_enabled ?? false),
@@ -5173,7 +5189,7 @@ class ThermostatTimelineCard extends HTMLElement {
   , holidays_groups: Array.isArray(config.holidays_groups) ? [...config.holidays_groups] : ([...(this._config?.holidays_groups || [])])
     };
 
-    // Guard: Away/Presence should not be active until at least one person is selected.
+    // Only advanced combinations require a person.
     // Keep the user's enabled toggle, but disable advanced features if no persons are set.
     try {
       const ap = Array.isArray(this._config?.away?.persons) ? this._config.away.persons.filter(Boolean).map(String) : [];
@@ -6279,6 +6295,7 @@ class ThermostatTimelineCard extends HTMLElement {
                 const a = s.away;
                 this._config.away = {
                   enabled: !!a.enabled,
+                  periods: this._awayPeriods(a), bypass_end_ms: a.bypass_end_ms,
                   persons: Array.isArray(a.persons) ? [...a.persons].filter(Boolean).map(String) : [],
                   target_c: Number.isFinite(a.target_c) ? Number(a.target_c) : (this._config.away?.target_c ?? 17),
                   advanced_enabled: !!(a.advanced_enabled ?? this._config?.away?.advanced_enabled ?? false),
@@ -6289,7 +6306,7 @@ class ThermostatTimelineCard extends HTMLElement {
                 };
               } catch {}
             }
-            // Guard: Away/Presence should not be active until at least one person is selected.
+            // Only advanced combinations require a person.
             // Keep the enabled toggle; only disable advanced features when no persons are set.
             try {
               const ap = Array.isArray(this._config?.away?.persons) ? this._config.away.persons.filter(Boolean).map(String) : [];
@@ -6561,6 +6578,7 @@ class ThermostatTimelineCard extends HTMLElement {
         const a = s.away;
         this._config.away = {
           enabled: !!a.enabled,
+          periods: this._awayPeriods(a), bypass_end_ms: a.bypass_end_ms,
           persons: Array.isArray(a.persons) ? [...a.persons].filter(Boolean).map(String) : [],
           target_c: Number.isFinite(a.target_c) ? Number(a.target_c) : (this._config.away?.target_c ?? 17),
           advanced_enabled: !!(a.advanced_enabled ?? this._config?.away?.advanced_enabled ?? false),
@@ -6571,7 +6589,7 @@ class ThermostatTimelineCard extends HTMLElement {
         };
       } catch {}
     }
-  // Guard: Away/Presence should not be active until at least one person is selected.
+  // Only advanced combinations require a person.
   // Keep the enabled toggle; only disable advanced features when no persons are set.
   try {
     const ap = Array.isArray(this._config?.away?.persons) ? this._config.away.persons.filter(Boolean).map(String) : [];
@@ -7283,7 +7301,7 @@ class ThermostatTimelineCard extends HTMLElement {
       const toStore = (n)=>{ const v = Number(n); if (!Number.isFinite(v)) return n; return v; };
       const awayCfg = this._config?.away || {};
       const awayOut = { ...awayCfg };
-      // Guard: Away/Presence should not be active until at least one person is selected.
+      // Only advanced combinations require a person.
       // Keep enabled toggle; only disable advanced features when no persons are set.
       try {
         awayOut.persons = Array.isArray(awayOut.persons) ? awayOut.persons.filter(Boolean).map(String) : [];
@@ -8055,9 +8073,45 @@ class ThermostatTimelineCard extends HTMLElement {
   _tripIntervals(){
     const trips = this._config?.holiday_trips;
     if (!this._config?.holidays_enabled || this._config.holidays_source !== 'manual' || !trips?.length) return [];
+    return this._localIntervals(trips, '_tripCache');
+  }
+
+  _awayPeriods(away){
+    if (!Array.isArray(away?.periods)) return [];
+    const valid = value => typeof value === 'string' && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(value)
+      && value >= '0001-01-01' && value < '9999-12-31' && Number.isFinite(Date.parse(value))
+      && new Date(value).toISOString().slice(0,10) === value;
+    return away.periods.filter(p => valid(p?.start) && (p.end === undefined || (valid(p.end) && p.end >= p.start)))
+      .map(p => ({start:p.start, end:p.end ?? p.start}));
+  }
+
+  _awayIntervals(){
+    const a = this._config?.away;
+    if (!a?.enabled || !a.periods?.length) return [];
+    const trips = this._awayPeriods(a).map(({start,end}) => ({
+      start: start + 'T00:00',
+      end: new Date(Date.parse(end) + 86400000).toISOString().slice(0,10) + 'T00:00'
+    }));
+    return this._localIntervals(trips, '_awayCache');
+  }
+
+  _plannedAwayEnd(now = Date.now()){
+    let until = 0;
+    for (const [start,end] of this._awayIntervals()) {
+      if (start <= now && now < end) until = Math.max(until, end);
+    }
+    return until;
+  }
+
+  _awayBypassed(){
+    const end = this._plannedAwayEnd();
+    return end ? this._config.away.bypass_end_ms === end : this._awayBypass;
+  }
+
+  _localIntervals(trips, cache){
     const zone = this._hass?.config?.time_zone || Intl.DateTimeFormat().resolvedOptions().timeZone;
     const key = JSON.stringify([zone,trips]);
-    if (this._tripCache?.key === key) return this._tripCache.intervals;
+    if (this[cache]?.key === key) return this[cache].intervals;
     const fmt = new Intl.DateTimeFormat('sv-SE', {timeZone:zone, year:'numeric',month:'2-digit',day:'2-digit',
       hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
     const localMillis = ms => Date.parse(fmt.format(ms).replace(' ', 'T') + ':00Z');
@@ -8070,7 +8124,7 @@ class ThermostatTimelineCard extends HTMLElement {
       return candidates.find(ms => localMillis(ms) === wall) ?? candidates[candidates.length-1];
     };
     const intervals = trips.map(trip => [resolve(trip.start),resolve(trip.end)]).filter(([a,b]) => b>a);
-    this._tripCache = {key,intervals};
+    this[cache] = {key,intervals};
     return intervals;
   }
   _timedTripActive(){
@@ -8193,16 +8247,10 @@ class ThermostatTimelineCard extends HTMLElement {
     if (modeOnly) return hit?.hvac_mode || null;
     let want = Number(hit ? hit.temp : this._rowDefaultTemp(row));
     let awayLimit = Infinity;
-    // Apply away override if active
-    // Rules:
-    // - If advanced presence is enabled, the simple Away clamp must NEVER apply
-    //   (advanced replaces basic away entirely), regardless of whether a presence
-    //   schedule is currently used.
-    // - If advanced presence is OFF, apply simple Away clamp only when we did not
-    //   use a presence schedule for this room (usedPresence=false).
+    // Planned dates cap even combination schedules. Tracking alone does not.
     try {
       const advOn = !!(this._config?.away?.advanced_enabled);
-      if (!person && !advOn && !usedPresence && this._isAwayActive() && !this._awayBypass) {
+      if (!person && (this._plannedAwayEnd() || (!advOn && !usedPresence && this._isAwayActive())) && !this._awayBypassed()) {
         awayLimit = Number(this._config.away_room_targets_c?.[primary] ?? this._config.away?.target_c ?? 17);
         if (Number.isFinite(awayLimit)) want = Math.min(want, awayLimit);
       }
@@ -8402,6 +8450,7 @@ class ThermostatTimelineCard extends HTMLElement {
 
   _awayDelayThresholdMs(){ try { const a=this._config?.away||{}; if (!a.delay_enabled) return 0; const v = Number(a.delay_value||0); const u = String(a.delay_unit||'minutes'); const ms = Math.max(0, Math.round(v)) * (u==='seconds'?1000:60000); return ms; } catch { return 0; } }
   _isAwayActive(){
+    if (this._plannedAwayEnd()) return true;
     try {
       const a = this._config?.away; if (!a || !a.enabled) return false;
       const persons = Array.isArray(a.persons) ? a.persons : [];
@@ -8687,7 +8736,7 @@ class ThermostatTimelineCard extends HTMLElement {
     const isResume = !!(resumeMs && resumeMs < targetMs);
     if (isResume) targetMs = resumeMs;
     const now = Date.now();
-    const edges = this._tripIntervals().flat().filter(edge => edge > now);
+    const edges = [...this._tripIntervals(), ...this._awayIntervals()].flat().filter(edge => edge > now);
     const tripEdge = Math.min(...edges);
     const tripChange = tripEdge <= targetMs;
     if (tripChange) targetMs = tripEdge;
@@ -8971,7 +9020,7 @@ class ThermostatTimelineCard extends HTMLElement {
       let desired = Number(tempC);
       if (this._roomPerson(primary) || Number.isFinite(this._config.presence_offsets_c?.[primary]) || Number.isFinite(this._config.vacancy_offsets_c?.[primary])) {
         desired = this._desiredTempFor(primary, nowMinOverride ?? this._getNowMin()) ?? desired;
-      } else if (!this._config.away?.advanced_enabled && this._isAwayActive() && !this._awayBypass) {
+      } else if ((this._plannedAwayEnd() || (!this._config.away?.advanced_enabled && this._isAwayActive())) && !this._awayBypassed()) {
         const limit = Number(this._config.away_room_targets_c?.[primary] ?? this._config.away?.target_c ?? 17);
         if (Number.isFinite(limit)) desired = Math.min(desired, limit);
       }
@@ -9449,6 +9498,17 @@ class ThermostatTimelineCard extends HTMLElement {
   .settings-card .settings-input:disabled{ opacity:.55; cursor:not-allowed; filter: grayscale(60%); color: var(--disabled-text-color, var(--secondary-text-color)); background: var(--secondary-background-color, var(--card-background-color)); }
   .settings-card .manual-hold-duration{ width:100%; max-width:320px; }
   .settings-card .setting{ display:grid; grid-template-columns: 1fr auto; align-items:center; gap:10px; padding:10px 4px; }
+  .settings-page[data-page="away"], .settings-page[data-page="away"] .settings-card{ min-width:0; grid-template-columns:minmax(0,1fr); }
+  .away-room-targets{ grid-column:1/-1; }
+  @media(max-width:600px){
+    .settings-card .sp-away-delay-row, .settings-card .sp-away-persons-row{ grid-template-columns:minmax(0,1fr); }
+    .sp-away-delay-row div{ flex-wrap:wrap; min-width:0; }
+    .sp-away-person-picker{ min-width:0; max-width:100%; }
+  }
+  .away-period{ display:flex; flex-wrap:wrap; align-items:end; gap:10px; }
+  .away-period label{ display:grid; gap:4px; flex:1 1 145px; min-width:0; font-size:13px; }
+  .settings-card .away-period .settings-input{ width:100%; min-width:0; height:36px; font:inherit; }
+  .away-period .btn{ min-height:36px; }
   .settings-card .setting + .setting{ border-top: 1px solid var(--divider-color); }
   /* Group Configuration ID (instance) rows: remove divider between toggle and ID row */
   .settings-card .sp-instance-setting + .sp-instance-id-setting{ border-top: none; }
@@ -9509,7 +9569,6 @@ class ThermostatTimelineCard extends HTMLElement {
   .modal-test *{ box-sizing: border-box; }
   .modal-test .test-list{ width:100%; overflow-x:auto; }
   .modal-test .test-select{ width:100% !important; max-width:100% !important; display:block; }
-  .modal-test .test-picker, .modal-test ha-entity-picker{ width:100% !important; max-width:100% !important; display:block; }
         </style>
       <ha-card class="card">
   <div class="header"><div class="title"></div><div class="weekday-full" style="display:none;"></div><div class="spacer"></div></div>
@@ -9979,8 +10038,6 @@ class ThermostatTimelineCard extends HTMLElement {
             <h3 style="margin-bottom:8px;" class="test-title"></h3>
             <div style="display:grid; gap:6px;">
               <label style="font-size:.9rem; color: var(--secondary-text-color);" class="test-label"></label>
-              <ha-entity-picker class="test-picker"></ha-entity-picker>
-              <!-- Simpel fallback hvis ha-entity-picker ikke er tilgængelig -->
               <select class="test-select" style="display:none; padding:6px; border-radius:8px; border:1px solid var(--divider-color); background: var(--card-background-color); color: var(--primary-text-color);"></select>
               <div class="test-list">
                 <div class="test-empty"></div>
@@ -10934,7 +10991,7 @@ class ThermostatTimelineCard extends HTMLElement {
         try {
           const advOn = !!(this._config?.away?.advanced_enabled);
           const awayActive = !!this._isAwayActive();
-          if (this._config?.away?.enabled && !advOn && awayActive) {
+          if (this._config?.away?.enabled && (!advOn || this._plannedAwayEnd()) && awayActive) {
             const ab = document.createElement('button');
             ab.className = 'profiles-btn away-bypass-btn';
             // Make it red like a warning action
@@ -10943,15 +11000,19 @@ class ThermostatTimelineCard extends HTMLElement {
               ab.style.background = 'var(--error-color)';
               ab.style.color = 'var(--text-primary-color, #fff)';
             } catch {}
-            ab.textContent = this._awayBypass ? (this._t('away.resume_away') || 'Resume Away temp') : (this._t('away.resume_schedule') || 'Resume schedule');
+            ab.textContent = this._awayBypassed() ? (this._t('away.resume_away') || 'Resume Away temp') : (this._t('away.resume_schedule') || 'Resume schedule');
             ab.addEventListener('click', async ()=>{
               try {
-                this._awayBypass = !this._awayBypass;
+                const end = this._plannedAwayEnd();
+                if (end) {
+                  this._config.away.bypass_end_ms = this._awayBypassed() ? null : end;
+                  this._awayTouched = true;
+                } else this._awayBypass = !this._awayBypass;
                 try { await this._saveStore(); } catch {}
                 try { await this._applyCurrentSetpoints(true); } catch {}
                 try { if (this._config?.storage_enabled) this._nudgeBackgroundApplyNow(); } catch {}
                 this._scheduleNextApply();
-                ab.textContent = this._awayBypass ? (this._t('away.resume_away') || 'Resume Away temp') : (this._t('away.resume_schedule') || 'Resume schedule');
+                ab.textContent = this._awayBypassed() ? (this._t('away.resume_away') || 'Resume Away temp') : (this._t('away.resume_schedule') || 'Resume schedule');
               } catch {}
             });
             const pauseBtn = wrap.querySelector('.pause-btn');
@@ -12585,6 +12646,7 @@ class ThermostatTimelineCard extends HTMLElement {
 
         away: {
           enabled: !!awayCfg.enabled,
+          periods: this._awayPeriods(awayCfg).map(p => p.start === p.end ? {start:p.start} : p),
           target_c: this._ttCoerceNum(awayCfg.target_c, 17),
           persons: Array.from(new Set(awayPersons)),
           advanced_enabled: !!awayCfg.advanced_enabled,
@@ -12987,6 +13049,8 @@ class ThermostatTimelineCard extends HTMLElement {
         const src = (d.away && typeof d.away === 'object') ? d.away : {};
         const cur = { ...(cfg.away || {}) };
         cur.enabled = !!src.enabled;
+        cur.periods = this._awayPeriods(src);
+        if (!cur.enabled || JSON.stringify(cur.periods) !== JSON.stringify(cfg.away?.periods || [])) delete cur.bypass_end_ms;
 
         // Clamp target C to min/max from draft (stored in C)
         const mn = Number.isFinite(Number(d.min_temp)) ? Number(d.min_temp) : (Number.isFinite(Number(cfg.min_temp)) ? Number(cfg.min_temp) : 5);
@@ -14348,6 +14412,13 @@ class ThermostatTimelineCard extends HTMLElement {
               <input class="settings-input sp-away-temp" type="number" step="0.5" />
             </div>
 
+            <div class="settings-card sp-away-planned">
+              <div class="title">${this._t('away.planned')}</div>
+              <div class="desc">${this._t('away.planned_hint')}</div>
+              <div class="away-periods" style="display:grid;gap:12px"></div>
+              <button type="button" class="btn sp-away-add" style="justify-self:start">+ ${this._t('away.add_dates')}</button>
+              <div role="alert" style="color:var(--error-color)" hidden></div>
+            </div>
             <div class="settings-card room-person-settings">
               <div class="title">${this._t('away.follow_person')}</div>
               <div class="desc">${this._t('away.follow_desc')}</div>
@@ -14417,6 +14488,53 @@ class ThermostatTimelineCard extends HTMLElement {
 
       const q = (sel)=> this.shadowRoot.querySelector(sel);
       const awayOn = !!d.away.enabled;
+      const planned = page.querySelector('.sp-away-planned');
+      planned.style.display = awayOn ? '' : 'none';
+      const list = planned.querySelector('.away-periods');
+      const add = planned.querySelector('.sp-away-add');
+      const error = planned.querySelector('[role=alert]');
+      error.hidden = true;
+      list.replaceChildren();
+      const periods = d.away.periods ??= [];
+      for (const period of periods) {
+        const row = document.createElement('div');
+        row.className = 'away-period';
+        for (const field of ['start','end']) {
+          const label = document.createElement('label');
+          label.textContent = this._t(field === 'start' ? 'away.first' : 'away.last');
+          const input = document.createElement('input');
+          input.type = 'date';
+          input.className = 'settings-input';
+          input.max = '9999-12-30';
+          input.required = field === 'start';
+          input.value = period[field] || '';
+          input.oninput = () => {
+            if (field === 'end' && !input.value) delete period.end;
+            else period[field] = input.value;
+            error.hidden = true;
+            this._awayTouched = true;
+          };
+          label.append(input);
+          row.append(label);
+        }
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.className = 'btn';
+        remove.textContent = this._t('away.remove');
+        remove.onclick = () => {
+          periods.splice(periods.indexOf(period), 1);
+          this._awayTouched = true;
+          this._renderSettingsPopupAwayTab();
+          add.focus();
+        };
+        row.append(remove);
+        list.append(row);
+      }
+      add.onclick = () => {
+        periods.push({start:''});
+        this._renderSettingsPopupAwayTab();
+        list.lastElementChild.querySelector('input').focus();
+      };
       const advOn = !!d.away.advanced_enabled;
 
       // Show/hide dependent controls based on master toggle
@@ -17563,6 +17681,7 @@ class ThermostatTimelineCard extends HTMLElement {
         if (JSON.stringify(d.pause_notifications || {}) !== JSON.stringify(c.pause_notifications || {})) return true;
         const da = (d.away && typeof d.away === 'object') ? d.away : {};
         const ca = (c.away && typeof c.away === 'object') ? c.away : {};
+        if (JSON.stringify(this._awayPeriods(da)) !== JSON.stringify(this._awayPeriods(ca))) return true;
         if (!!da.enabled !== !!ca.enabled) return true;
         if (!eqNum(da.target_c, this._ttCoerceNum(ca.target_c, 17))) return true;
         if (!!da.advanced_enabled !== !!ca.advanced_enabled) return true;
@@ -17762,6 +17881,15 @@ class ThermostatTimelineCard extends HTMLElement {
 
   async _saveSettingsPopup(){
     try {
+      const awayDraft = this._settingsDraft?.away;
+      if (awayDraft?.enabled && this._awayPeriods(awayDraft).length !== awayDraft.periods.length) {
+        this._setSettingsPopupTab('away');
+        const error = this.shadowRoot.querySelector('.sp-away-planned [role=alert]');
+        error.textContent = this._t('away.invalid');
+        error.hidden = false;
+        error.scrollIntoView({block:'nearest'});
+        return;
+      }
       // Robust fallback: sync Away controls directly from popup before applying draft
       // in case component events were not emitted.
       try {
@@ -17935,44 +18063,21 @@ class ThermostatTimelineCard extends HTMLElement {
   _openTestPopup(){
     try {
       const ov = this.shadowRoot && this.shadowRoot.querySelector('.overlay-test');
-      const picker = this.shadowRoot && this.shadowRoot.querySelector('.test-picker');
+      // Use the native select so its menu stays inside the modal.
       const select = this.shadowRoot && this.shadowRoot.querySelector('.test-select');
-      if (!ov || !picker) return;
+      if (!ov || !select) return;
       ov.classList.add('open');
-      // If HA's entity picker web component isn't loaded, show a simple <select> fallback
-  // Force simple <select> to avoid menu overlays escaping the modal
-  const hasPicker = false && !!customElements.get('ha-entity-picker');
-      if (hasPicker) {
-        try { picker.style.display = ''; } catch {}
-        try { if (select) select.style.display = 'none'; } catch {}
-        // Bind hass to entity picker and set current value
-        try { picker.hass = this._hass; } catch {}
-        try { if (this._testEntity) picker.value = this._testEntity; } catch {}
-        // Attach one-time listener (avoid duplicates)
-        try {
-          if (!picker._ttBound) {
-            picker._ttBound = true;
-            picker.addEventListener('value-changed', (e)=>{ try { this._testEntity = e.detail?.value || e.target?.value || ''; this._renderTestCommands(); } catch {} });
-            picker.addEventListener('change', (e)=>{ try { this._testEntity = e.target?.value || ''; this._renderTestCommands(); } catch {} });
-          }
-        } catch {}
-      } else {
-        // Fallback: populate select with all entity ids
-        try { picker.style.display = 'none'; } catch {}
-        if (select) {
-          try { select.style.display = ''; } catch {}
-          // Build options once per open
-          select.innerHTML = '';
-          const states = this._hass?.states || {};
-          const items = Object.keys(states).map(id=>{
-            const fn = states[id]?.attributes?.friendly_name || id;
-            return { id, fn: String(fn) };
-          }).sort((a,b)=> a.fn.localeCompare(b.fn));
-          const ph = document.createElement('option'); ph.value=''; ph.textContent = this._t('editor.test_select_placeholder'); select.append(ph);
-          for (const it of items){ const o=document.createElement('option'); o.value=it.id; o.textContent=`${it.fn} (${it.id})`; if (this._testEntity===it.id) o.selected = true; select.append(o); }
-          if (!select._ttBound){ select._ttBound = true; select.addEventListener('change',(e)=>{ try { this._testEntity = e.target?.value || ''; this._renderTestCommands(); } catch {} }); }
-        }
-      }
+      select.style.display = '';
+      // Build options once per open
+      select.innerHTML = '';
+      const states = this._hass?.states || {};
+      const items = Object.keys(states).map(id=>{
+        const fn = states[id]?.attributes?.friendly_name || id;
+        return { id, fn: String(fn) };
+      }).sort((a,b)=> a.fn.localeCompare(b.fn));
+      const ph = document.createElement('option'); ph.value=''; ph.textContent = this._t('editor.test_select_placeholder'); select.append(ph);
+      for (const it of items){ const o=document.createElement('option'); o.value=it.id; o.textContent=`${it.fn} (${it.id})`; if (this._testEntity===it.id) o.selected = true; select.append(o); }
+      if (!select._ttBound){ select._ttBound = true; select.addEventListener('change',(e)=>{ try { this._testEntity = e.target?.value || ''; this._renderTestCommands(); } catch {} }); }
       this._renderTestCommands();
       this._updateTestExportEnabled();
     } catch {}

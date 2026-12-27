@@ -336,6 +336,14 @@ Choose what you want your heating to do. Open a guide for the setup steps and th
 
     [Play walkthrough](../../images/arrival-delay.gif) | [Full-size GIF](../../images/arrival-delay.gif)
 
+-   **[Plan an absence by date](presence-away.md#plan-an-absence-by-date)**
+
+    Set a one-day or multi-day Away limit without tracking anyone.
+
+    [![Choose the first and last days of a trip](../../images/planned-away-result.png)](../../images/planned-away.gif)
+
+    [Play walkthrough](../../images/planned-away.gif) | [Full-size GIF](../../images/planned-away.gif)
+
 -   **[Away mode](presence-away.md#lower-the-target-when-everyone-leaves)**
 
     Lower the target after the last selected resident leaves.

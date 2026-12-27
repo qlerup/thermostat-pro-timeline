@@ -17,6 +17,7 @@ The integration includes the dashboard card. Remove the old `lovelace-thermostat
 | Task | Start here |
 | --- | --- |
 | Pause and resume from my heating automation | [Actions and visual walkthrough](https://qlerup.github.io/thermostat-pro-timeline/#pause-timeline-when-the-heating-is-switched-off) |
+| Plan a day or trip without location tracking | [Planned absence](https://qlerup.github.io/thermostat-pro-timeline/card/features/presence-away.html#plan-an-absence-by-date) |
 | Set a different Away temperature in each room | [Room-specific Away settings](https://qlerup.github.io/thermostat-pro-timeline/#give-one-room-a-different-away-temperature) |
 | Show the Summer and Winter selector on the card | [Enable seasonal schedules](https://qlerup.github.io/thermostat-pro-timeline/#find-the-summer-and-winter-selector) |
 

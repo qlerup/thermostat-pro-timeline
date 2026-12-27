@@ -17,7 +17,7 @@ class ManualTargetTests(unittest.IsolatedAsyncioTestCase):
         manager = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "AutoApplyManager")
         module = ast.Module(body=[ast.ImportFrom(module="__future__", names=[ast.alias(name="annotations")], level=0), manager], type_ignores=[])
         self.globals = {
-            "asyncio": asyncio, "timedelta": timedelta, "DOMAIN": "thermostat_timeline",
+            "asyncio": asyncio, "datetime": datetime, "timedelta": timedelta, "DOMAIN": "thermostat_timeline",
             "_norm_instance_id": lambda value: value or "default", "callback": lambda fn: fn,
             "_LOGGER": logging.getLogger("test"), "_f_to_c": lambda f: (f - 32) * 5 / 9,
             "_c_to_f": lambda c: c * 9 / 5 + 32, "UnitOfTemperature": SimpleNamespace(FAHRENHEIT="°F"),
@@ -57,6 +57,69 @@ class ManualTargetTests(unittest.IsolatedAsyncioTestCase):
         mgr._desired_for = lambda eid, schedules, settings, minute: 15
         mgr._owd_mgr = lambda: None
         return mgr
+
+    async def test_midnight_changes_target_without_a_schedule_block(self):
+        del self.mgr._desired_for
+        self.schedules = {self.a: {"defaultTemp": 21, "blocks": []}}
+        self.settings["away"] = {"enabled": True, "persons": [], "target_c": 17,
+                                 "periods": [{"start": "2026-11-10"}]}
+        timers = []
+        self.globals["async_track_point_in_utc_time"] = lambda hass, cb, when: timers.append(when)
+        self.now = self.now.replace(hour=23, minute=59, second=38)
+        await self.mgr._schedule_next()
+        for day, expected in [(10, 17), (11, 21)]:
+            midnight = self.now.replace(day=day, hour=0, minute=0, second=0)
+            # The normal scheduler also checks one minute after midnight.
+            if timers[-1] < midnight:
+                self.now = timers[-1]
+                await self.mgr._timer_fire()
+            self.assertEqual(timers[-1], midnight)
+            self.now = midnight
+            await self.mgr._timer_fire()
+            self.assertEqual(self.states[self.a].attributes["temperature"], expected)
+
+    def test_planned_away_without_tracking(self):
+        del self.mgr._desired_for
+        away = self.settings["away"] = {"enabled": True, "target_c": 17, "persons": []}
+
+        def target(minute=420):
+            return self.mgr._desired_for(self.a, self.schedules, self.settings, minute)
+
+        self.assertEqual(target(), 19)
+        away["periods"] = [None, {}, {"start": "2026-02-30"},
+                           {"start": "2026-11-10", "end": "2026-11-09"}]
+        self.assertEqual(target(), 19)
+        away["periods"].append({"start": "2026-11-09"})
+        self.assertEqual(target(), 17)
+        self.assertEqual(target(600), 15)
+        self.settings["away_room_targets_c"] = {self.a: 16}
+        self.assertEqual(target(), 16)
+        away["enabled"] = False
+        self.assertEqual(target(), 19)
+        away["enabled"] = True
+        self.now = self.now.replace(day=10, hour=0)
+        self.assertEqual(target(), 19)
+
+    def test_planned_away_edges_tracking_and_bypass(self):
+        self.states["person.test"] = SimpleNamespace(state="home")
+        away = self.settings["away"] = {
+            "enabled": True, "persons": ["person.test"], "advanced_enabled": True,
+            "periods": [{"start": "2026-11-10", "end": "2026-11-12"}],
+        }
+        active = lambda: self.mgr._household_away(self.settings)
+        self.assertFalse(active())
+        self.now = self.now.replace(day=10, hour=0)
+        self.assertTrue(active())
+        self.now = self.now.replace(day=12, hour=23, minute=59)
+        self.assertTrue(active())
+        away["bypass_end_ms"] = self.now.replace(day=13, hour=0, minute=0).timestamp() * 1000
+        self.assertFalse(active())
+        away.pop("bypass_end_ms")
+        self.now += timedelta(minutes=1)
+        self.assertFalse(active())
+        away["advanced_enabled"] = False
+        self.states["person.test"].state = "not_home"
+        self.assertTrue(active())
 
     def test_room_targets_follow_schedule_and_away_ceiling(self):
         del self.mgr._desired_for  # Exercise the real manager instead of the manual-hold stub.

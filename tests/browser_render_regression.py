@@ -91,6 +91,30 @@ try:
         assert page.evaluate("card._makeStoragePayload().settings.global_profile")=='Away'
         assert not errors,errors
         print('PASS: active profile after real polling interval')
+        page.set_viewport_size({'width':375, 'height':812})
+        page.evaluate('''() => {
+          card._config.away = {enabled:true, persons:[], target_c:17};
+          card._settingsPopupTab = 'away';
+          card._openSettingsPopup();
+        }''')
+        page.locator('.sp-away-add').click()
+        dates = page.locator('.away-period input')
+        dates.first.fill('2027-01-10')
+        dates.last.fill('2027-01-09')
+        page.locator('.settings-save').click()
+        assert page.locator('.sp-away-planned [role=alert]').is_visible()
+        assert page.locator('.away-period').evaluate('el => el.scrollWidth <= el.clientWidth')
+        dates.last.fill('')
+        page.locator('.sp-away-add').click()
+        dates.nth(2).fill('2027-01-15')
+        dates.last.fill('2027-01-20')
+        page.locator('.settings-save').click()
+        page.wait_for_function('window.payload?.settings?.away?.periods?.length === 2')
+        assert page.evaluate('payload.settings.away.periods') == [
+            {'start':'2027-01-10', 'end':'2027-01-10'},
+            {'start':'2027-01-15', 'end':'2027-01-20'}]
+        assert not errors, errors
+        print('PASS: mobile Away date validation, single day and range without tracking')
         browser.close()
 finally:
     server.shutdown()
